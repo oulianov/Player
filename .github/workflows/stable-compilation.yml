@@ -111,6 +111,8 @@ jobs:
           cmake --install build
 
       - name: Test
+        # about 4 minutes without ccache: a sanitizer crash loop stops here
+        timeout-minutes: 10
         run: |
           # make sure executable runs
           build/easyrpg-player --version
