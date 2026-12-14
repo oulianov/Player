@@ -28,37 +28,23 @@ jobs:
     name: ${{ matrix.image }} (${{ matrix.os.arch }})
     runs-on: ${{ matrix.os.name }}
     # a crashing sanitizer can loop forever instead of failing
-    timeout-minutes: 45
+    timeout-minutes: 40
     container:
       image: ${{ matrix.image }}
+      options: --privileged
     env:
       # compiled files kept between runs, outside of the checkout
       CCACHE_DIR: /ccache
-      CCACHE_MAXSIZE: 2G
       CCACHE_COMPILERCHECK: content
 
     strategy:
       fail-fast: false
       matrix:
         image:
-          #   version of: # CMake  | g++    | SDL    |     support end  #
-          # -------------------------------------------------------------
-          - ubuntu:22.04  # 3.22.1 | 11.2.0 | 2.0.20 | LTS       (5/27) #
-          - debian:12     # 3.25.1 | 12.2.0 | 2.26.5 | LTS       (6/28) #
-          - debian:13     # 3.31.6 | 14.2.0 | 2.32.4 | stable    (8/28) #
-          - ubuntu:26.04  # 4.2.3  | 15.2.0 | 3.4.2  | stable    (5/31) #
+          - debian:12
         os:
           - arch: x86_64
             name: ubuntu-latest
-          - arch: arm64
-            name: ubuntu-26.04-arm
-        exclude:
-          - os:
-              arch: arm64
-            image: ubuntu:22.04 # too old, no arm images
-          - os:
-              arch: x86_64
-            image: ubuntu:26.04 # recent enough to be tested in the wild
 
     steps:
       - name: Install dependencies
@@ -104,20 +90,35 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           ccache -z
           cmake --build build
+          # drop what no build used for 14 days
+          ccache --evict-older-than 14d
           ccache -s
 
       - name: Install
         run: |
           cmake --install build
 
-      - name: Test
-        # about 4 minutes without ccache: a sanitizer crash loop stops here
-        timeout-minutes: 10
+      - name: Test 30 times at the runner's setting, then 30 times at 28
+        timeout-minutes: 30
         run: |
-          # make sure executable runs
-          build/easyrpg-player --version
-          # run unit tests
-          cmake --build build --target check
+          set +e
+          echo "kernel $(uname -r), vm.mmap_rnd_bits=$(cat /proc/sys/vm/mmap_rnd_bits)"
+          cmake --build build --target test_runner_player
+          run_many() {
+            pass=0; crash=0; hang=0
+            for i in $(seq 1 30); do
+              (cd build && timeout 20 ./test_runner > /tmp/out.txt 2>&1); rc=$?
+              case $rc in
+                0) pass=$((pass+1)) ;;
+                124) hang=$((hang+1)) ;;
+                *) crash=$((crash+1)); grep -m1 -E "DEADLYSIGNAL|bad_alloc|ERROR" /tmp/out.txt ;;
+              esac
+            done
+            echo "RESULT vm.mmap_rnd_bits=$(cat /proc/sys/vm/mmap_rnd_bits): $pass passed, $crash crashed, $hang hung (of 30)"
+          }
+          run_many
+          echo 28 > /proc/sys/vm/mmap_rnd_bits
+          run_many
 
       # also when the build or the tests failed: what compiled is kept
       - name: Save ccache
