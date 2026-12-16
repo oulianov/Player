@@ -125,6 +125,9 @@ public:
 	/** @return true if we can push a new message this frame */
 	bool GetAllowNextMessage(bool foreground) const;
 
+	/** @return true if the page is complete and needs a button press (also for a choice or a number) */
+	bool IsWaitingForInput() const;
+
 	/** @return the last async operation */
 	AsyncOp GetAsyncOp() const;
 

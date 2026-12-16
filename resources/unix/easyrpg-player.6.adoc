@@ -160,6 +160,10 @@ To disable a single patch, prefix any of the patch options with *--no-*.
   RNG seed (*--seed*) and the state of the save file directory are the same as
   it was when the log was recorded, this should reproduce an identical run to
   the one recorded.
+  A log written by hand can wait: the line 'W Scene Menu' waits until that scene
+  is ready for input, 'W Message' until a message needs a button press. The frame
+  numbers of the lines after it count from the end of the wait. When a wait takes
+  longer than one minute the Player exits with an error code.
 
 *--rtp-path* _PATH_::
   Adds 'PATH' to the RTP directory list and use this one with highest

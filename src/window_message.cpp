@@ -432,6 +432,11 @@ void Window_Message::ResetWindow() {
 
 }
 
+bool Window_Message::IsWaitingForInput() const {
+	return IsVisible() && !IsOpeningOrClosing() && wait_count <= 0
+		&& (GetPause() || GetIndex() >= 0 || number_input_window->GetActive());
+}
+
 void Window_Message::Update() {
 	aop = {};
 	if (IsOpening()) { DebugLog("{}: MSG OPENING"); }

@@ -182,6 +182,17 @@ namespace Input {
 
 	/**
 	 * Source that replays button presses from a log file.
+	 *
+	 * Lines of the log (others are ignored):
+	 *
+	 *   F 120,DECISION   Press these buttons in frame 120 of the game. After a wait:
+	 *                    120 frames after the end of the wait.
+	 *   W Scene Menu     Wait until the scene (see Scene::scene_names) is ready for
+	 *                    input.
+	 *   W Message        Wait until a message is complete and needs a button press.
+	 *
+	 * Waits are never recorded. They are for logs written by hand or by a script, which
+	 * don't have to know how long a transition or a message takes.
 	 */
 	class LogSource : public Source {
 	public:
@@ -192,9 +203,31 @@ namespace Input {
 
 		operator bool() const { return bool(log_file); }
 	private:
+		enum class Wait {
+			None,
+			/** Until a scene is ready for input */
+			Scene,
+			/** Until a message needs a button press */
+			Message
+		};
+
+		/** Handles a wait line ("W") */
+		void StartWait(std::string_view condition);
+		/** @return true when there is no wait (anymore) */
+		bool UpdateWait();
+		/** Reports an error and exits */
+		void Abort(std::string_view error);
+
 		Filesystem_Stream::InputStream log_file;
 		int version = 1;
 		int last_read_frame = -1;
+
+		Wait wait = Wait::None;
+		int wait_scene = 0;
+		/** Frames since the last wait started or, when it is over, since it ended */
+		int wait_frames = 0;
+		/** After the first wait the frame numbers count from the end of the last wait */
+		bool relative_frames = false;
 		// NOTE: First field is the frame number
 		std::vector<std::string> keys;
 	};

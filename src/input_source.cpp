@@ -25,9 +25,13 @@
 #include "input_source.h"
 #include "player.h"
 #include "output.h"
+#include "game_message.h"
 #include "game_system.h"
 #include "main_data.h"
+#include "scene.h"
+#include "transition.h"
 #include "version.h"
+#include "window_message.h"
 
 using namespace std::chrono_literals;
 
@@ -112,12 +116,23 @@ void Input::LogSource::Update() {
 			return;
 		}
 
+		++wait_frames;
+		if (!UpdateWait()) {
+			return;
+		}
+
 		if (last_read_frame == -1) {
 			pressed_buttons.reset();
 
 			std::string line;
-			while (Utils::ReadLine(log_file, line) && !StartsWith(line, "F ")) {
+			while (Utils::ReadLine(log_file, line) && !StartsWith(line, "F ") && !StartsWith(line, "W ")) {
 				// no-op
+			}
+			if (StartsWith(line, "W ")) {
+				// Checked from the next frame on: the buttons must be released and the
+				// last ones must have had an effect
+				StartWait(std::string_view(line).substr(2));
+				return;
 			}
 			if (!line.empty()) {
 				keys = Utils::Tokenize(line.substr(2), [](char32_t c) { return c == ','; });
@@ -126,7 +141,10 @@ void Input::LogSource::Update() {
 				}
 			}
 		}
-		if (Main_Data::game_system->GetFrameCounter() == last_read_frame) {
+		const bool reached = relative_frames
+			? wait_frames >= last_read_frame
+			: Main_Data::game_system->GetFrameCounter() == last_read_frame;
+		if (reached) {
 			for (const auto& key : keys) {
 				Input::InputButton btn;
 				if (Input::kInputButtonNames.etag(key.c_str(), btn)) {
@@ -146,6 +164,67 @@ void Input::LogSource::Update() {
 	Record();
 }
 
+void Input::LogSource::StartWait(std::string_view condition) {
+	constexpr std::string_view scene_prefix = "Scene ";
+
+	if (condition == "Message") {
+		wait = Wait::Message;
+	} else if (StartsWith(condition, scene_prefix)) {
+		const auto name = condition.substr(scene_prefix.size());
+		const auto it = std::find(std::begin(Scene::scene_names), std::end(Scene::scene_names), name);
+		if (it == std::end(Scene::scene_names)) {
+			Abort(fmt::format("Unknown scene {}", name));
+			return;
+		}
+		wait = Wait::Scene;
+		wait_scene = static_cast<int>(std::distance(std::begin(Scene::scene_names), it));
+	} else {
+		Abort(fmt::format("Unknown wait {}", condition));
+		return;
+	}
+
+	wait_frames = 0;
+	relative_frames = true;
+}
+
+bool Input::LogSource::UpdateWait() {
+	constexpr int max_wait_frames = 60 * DEFAULT_FPS;
+
+	if (wait == Wait::None) {
+		return true;
+	}
+
+	bool done = false;
+	if (wait == Wait::Scene) {
+		const auto& transition = Transition::instance();
+		done = Scene::instance->type == wait_scene && Scene::instance->IsInitialized()
+			&& !Scene::instance->HasDelayFrames() && !Scene::IsAsyncPending()
+			&& !transition.IsActive() && !transition.IsErasedNotActive();
+	} else {
+		const auto* window = Game_Message::GetWindow();
+		done = window && window->IsWaitingForInput();
+	}
+
+	if (done) {
+		wait = Wait::None;
+		wait_frames = 0;
+		return true;
+	}
+
+	if (wait_frames > max_wait_frames) {
+		const auto waited_for = wait == Wait::Scene ? fmt::format("scene {}", Scene::scene_names[wait_scene]) : "a message";
+		Abort(fmt::format("Waited too long for {}, the scene is {}", waited_for, Scene::scene_names[Scene::instance->type]));
+	}
+	return false;
+}
+
+void Input::LogSource::Abort(std::string_view error) {
+	// Not an Output::Error: this waits for a button, but the buttons come from here
+	Output::Warning("Input replay: {}", error);
+	wait = Wait::None;
+	Player::exit_code = EXIT_FAILURE;
+	Player::exit_flag = true;
+}
 
 bool Input::Source::InitRecording(const std::string& record_to_path) {
 	if (!record_to_path.empty()) {
